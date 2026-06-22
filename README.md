@@ -49,61 +49,8 @@ This project provides a complete, reusable CI/CD pipeline for deploying Azure in
 ---
 
 ## Architecture Diagram
+<img width="1024" height="559" alt="eafe2be6-b464-4663-9f04-346eda56fc14" src="https://github.com/user-attachments/assets/acaac6ff-ec14-463e-9ce7-28164303bed4" />
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      Azure DevOps Organization                   │
-│                                                                  │
-│  ┌──────────────┐    ┌──────────────┐    ┌────────────────────┐ │
-│  │  Azure Repo   │    │  Azure       │    │  Azure DevOps      │ │
-│  │  (Source)     │───▶│  Pipeline    │───▶│  Service Connection │ │
-│  └──────────────┘    └──────┬───────┘    └─────────┬──────────┘ │
-│                             │                       │            │
-└─────────────────────────────┼───────────────────────┼────────────┘
-                              │                       │
-                              ▼                       ▼
-                    ┌─────────────────────────────────────┐
-                    │          Azure Subscription          │
-                    │                                      │
-                    │  ┌─────────────────────────────────┐ │
-                    │  │  Stage 1: Validate ARM Templates │ │
-                    │  │  az deployment group validate    │ │
-                    │  └──────────────┬──────────────────┘ │
-                    │                 │                     │
-                    │  ┌──────────────▼──────────────────┐ │
-                    │  │  Stage 2: What-If Deployment    │ │
-                    │  │  az deployment group what-if    │ │
-                    │  └──────────────┬──────────────────┘ │
-                    │                 │                     │
-                    │  ┌──────────────▼──────────────────┐ │
-                    │  │  Stage 3: Deploy ARM Templates   │ │
-                    │  │  az deployment group create      │ │
-                    │  └──────────────┬──────────────────┘ │
-                    │                 │                     │
-                    │                 ▼                     │
-                    │  ┌──────────────────────────────┐    │
-                    │  │  rg-azurepipeline-{env}      │    │
-                    │  │  ├── Resource Group          │    │
-                    │  │  └── Storage Account         │    │
-                    │  │      (Standard_LRS, V2)      │    │
-                    │  └──────────────────────────────┘    │
-                    └──────────────────────────────────────┘
-
-
-Pipeline Stages Flow:
-
-    ┌──────────┐     ┌──────────┐     ┌──────────┐
-    │ Validate │────▶│ What-If  │────▶│  Deploy  │
-    │  Stage 1 │     │  Stage 2 │     │  Stage 3 │
-    └──────────┘     └──────────┘     └──────────┘
-         │                │                │
-         ▼                ▼                ▼
-    Template         Preview of       Actual Azure
-    Syntax &         changes to       Resource
-    Validation       be applied       Deployment
-```
-
----
 
 ## Azure Repo Setup
 
