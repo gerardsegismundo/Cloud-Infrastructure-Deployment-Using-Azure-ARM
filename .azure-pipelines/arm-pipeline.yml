@@ -1,0 +1,207 @@
+# Azure ARM Template Deployment Pipeline
+# Trigger: Manual or CI on main branch
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - arm-templates/*
+      - environments/*
+      - scripts/*
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+# Pipeline Variables - Set these in Azure DevOps Library or Pipeline UI
+# serviceConnection  : Azure Resource Manager Service Connection name
+# environment        : dev, test, or prod
+# location           : Azure region (e.g., eastus)
+# resourceGroupName  : Target Resource Group name
+# storageAccountName : Target Storage Account name (globally unique)
+
+variables:
+  - name: serviceConnection
+    value: 'YOUR-SERVICE-CONNECTION-NAME'
+  - name: environment
+    value: 'dev'
+  - name: location
+    value: 'eastus'
+  - name: resourceGroupName
+    value: 'rg-azurepipeline-$(environment)'
+  - name: storageAccountName
+    value: 'st$(environment)azurepipeline'
+  - name: rgTemplateFile
+    value: 'arm-templates/resource-group/azuredeploy.json'
+  - name: rgParametersFile
+    value: 'arm-templates/resource-group/azuredeploy.parameters.json'
+  - name: stTemplateFile
+    value: 'arm-templates/storage-account/azuredeploy.json'
+  - name: stParametersFile
+    value: 'arm-templates/storage-account/azuredeploy.parameters.json'
+  - name: envParametersFile
+    value: 'environments/$(environment)/parameters.json'
+
+stages:
+  # ---------------------------------------------------------------
+  # Stage 1: Validate ARM Templates
+  # ---------------------------------------------------------------
+  - stage: Validate
+    displayName: 'Validate ARM Templates'
+    jobs:
+      - job: ValidateTemplates
+        displayName: 'Validate ARM Template Syntax'
+        steps:
+          - checkout: self
+
+          - task: AzureCLI@2
+            displayName: 'Validate Resource Group ARM Template'
+            inputs:
+              azureSubscription: '$(serviceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Validating Resource Group ARM Template..."
+                az deployment group validate \
+                  --resource-group $(resourceGroupName) \
+                  --template-file $(rgTemplateFile) \
+                  --parameters @"$(rgParametersFile)" \
+                    resourceGroupName=$(resourceGroupName) \
+                    location=$(location) \
+                    environment=$(environment) \
+                  --output table
+
+          - task: AzureCLI@2
+            displayName: 'Validate Storage Account ARM Template'
+            inputs:
+              azureSubscription: '$(serviceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Validating Storage Account ARM Template..."
+                az deployment group validate \
+                  --resource-group $(resourceGroupName) \
+                  --template-file $(stTemplateFile) \
+                  --parameters @"$(stParametersFile)" \
+                    storageAccountName=$(storageAccountName) \
+                    location=$(location) \
+                    environment=$(environment) \
+                  --output table
+
+  # ---------------------------------------------------------------
+  # Stage 2: What-If Deployment (Preview)
+  # ---------------------------------------------------------------
+  - stage: WhatIf
+    displayName: 'What-If Deployment Preview'
+    dependsOn: Validate
+    condition: succeeded()
+    jobs:
+      - job: WhatIfDeployment
+        displayName: 'Run What-If Analysis'
+        steps:
+          - checkout: self
+
+          - task: AzureCLI@2
+            displayName: 'What-If: Resource Group'
+            inputs:
+              azureSubscription: '$(serviceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Running What-If analysis for Resource Group..."
+                az deployment group what-if \
+                  --resource-group $(resourceGroupName) \
+                  --template-file $(rgTemplateFile) \
+                  --parameters @"$(rgParametersFile)" \
+                    resourceGroupName=$(resourceGroupName) \
+                    location=$(location) \
+                    environment=$(environment) \
+                  --output table
+
+          - task: AzureCLI@2
+            displayName: 'What-If: Storage Account'
+            inputs:
+              azureSubscription: '$(serviceConnection)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Running What-If analysis for Storage Account..."
+                az deployment group what-if \
+                  --resource-group $(resourceGroupName) \
+                  --template-file $(stTemplateFile) \
+                  --parameters @"$(stParametersFile)" \
+                    storageAccountName=$(storageAccountName) \
+                    location=$(location) \
+                    environment=$(environment) \
+                  --output table
+
+  # ---------------------------------------------------------------
+  # Stage 3: Deploy ARM Templates
+  # ---------------------------------------------------------------
+  - stage: Deploy
+    displayName: 'Deploy ARM Templates'
+    dependsOn: WhatIf
+    condition: succeeded()
+    jobs:
+      - deployment: DeployToAzure
+        displayName: 'Deploy to Azure'
+        environment: '$(environment)'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: AzureCLI@2
+                  displayName: 'Create / Update Resource Group'
+                  inputs:
+                    azureSubscription: '$(serviceConnection)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      echo "Deploying Resource Group: $(resourceGroupName)"
+                      az deployment sub create \
+                        --location $(location) \
+                        --template-file $(rgTemplateFile) \
+                        --parameters @"$(rgParametersFile)" \
+                          resourceGroupName=$(resourceGroupName) \
+                          location=$(location) \
+                          environment=$(environment) \
+                        --output table
+
+                - task: AzureCLI@2
+                  displayName: 'Deploy Storage Account'
+                  inputs:
+                    azureSubscription: '$(serviceConnection)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      echo "Deploying Storage Account: $(storageAccountName)"
+                      az deployment group create \
+                        --resource-group $(resourceGroupName) \
+                        --template-file $(stTemplateFile) \
+                        --parameters @"$(stParametersFile)" \
+                          storageAccountName=$(storageAccountName) \
+                          location=$(location) \
+                          environment=$(environment) \
+                        --output table
+
+                - task: AzureCLI@2
+                  displayName: 'Verify Deployment'
+                  inputs:
+                    azureSubscription: '$(serviceConnection)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      echo "Verifying deployed resources..."
+                      echo ""
+                      echo "=== Resource Group ==="
+                      az group show --name $(resourceGroupName) --output table
+                      echo ""
+                      echo "=== Storage Account ==="
+                      az storage account show \
+                        --name $(storageAccountName) \
+                        --resource-group $(resourceGroupName) \
+                        --output table
+                      echo ""
+                      echo "Deployment completed successfully for environment: $(environment)"
